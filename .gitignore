@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Airflow локальные артефакты
+airflow.db
+airflow.cfg
+logs/
+tmp/
+webserver_config.py
+
+# Секреты
+.env
+*.key
+*.pem
+
+# ОС и редакторы
+.DS_Store
+.idea/
+.vscode/
+*.swp
