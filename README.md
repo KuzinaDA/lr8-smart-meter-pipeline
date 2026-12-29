@@ -127,5 +127,3 @@ Watcher DAG обнаружит сообщения → сенсор из deferred
 - Баланс не сходится: убедиться, что генератор выдал Sent messages: 200000 и watcher DAG завершил trigger_incremental_etl_dag
 - Ошибка Kafka-аутентификации: в kafka_default Extra должно быть bootstrap.servers: kafka:9092 (не localhost)
 
-## Автор
-Кузина Дарья, 4 курс, направление Программная инженерия. Лабораторная работа N8 по дисциплине Большие данные.
