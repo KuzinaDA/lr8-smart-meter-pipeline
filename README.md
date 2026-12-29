@@ -1,4 +1,4 @@
-# ЛР8. Гибридный пайплайн Kafka, ClickHouse, Airflow
+# ЛР8. Гибридный пайплайн Kafka → ClickHouse → Airflow
 
 ## Описание
 Гибридный конвейер обработки показаний smart meter:
@@ -17,23 +17,26 @@ DAG-и:
 
 ## Структура репозитория
     lr8-smart-meter-pipeline/
-    ├── docker-compose.yaml
-    ├── .gitignore
-    ├── dags/
-    │   ├── smart_meter_kafka_watcher_dag.py
-    │   ├── smart_meter_incremental_etl_dag.py
-    │   └── my_callbacks.py
+    ├── clickhouse/
+    │   ├── docker-compose-clickhouse.yaml
+    │   └── sql/
+    │       ├── 00_reset.sql
+    │       ├── 01_init.sql
+    │       └── 02_verify.sql
+    ├── airflow/
+    │   └── dags/
+    │       ├── smart_meter_kafka_watcher_dag.py
+    │       ├── smart_meter_incremental_etl_dag.py
+    │       └── my_callbacks.py
+    ├── kafka/
     ├── generator/
     │   ├── stream_generator.py
     │   └── requirements.txt
     ├── data/
     │   └── nigerian_energy_and_utilities_household_smart_meter.csv
-    ├── sql/
-    │   ├── 00_reset.sql
-    │   ├── 01_init.sql
-    │   └── 02_verify.sql
     ├── report/
-    └── screenshots/
+    │   └── Отчёт.docx
+    └── README.md
 
 ## Требования
 - Ubuntu 22.04/24.04, Docker Engine 24+, Docker Compose v2
@@ -47,16 +50,16 @@ DAG-и:
     cd lr8-smart-meter-pipeline
 
 ### 2. Запустить сервисы
-    docker compose up -d
-    docker compose ps
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml up -d
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml ps
 Все сервисы должны быть в состоянии `Running`.
 
 ### 3. Дождаться инициализации Airflow (2–3 мин)
-    docker compose logs airflow-webserver | tail -20
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml logs airflow-webserver | tail -20
 Когда появится `Server initialized`, UI доступен на `http://localhost:8080`. Логин/пароль: `airflow` / `airflow`.
 
 ### 4. Создать топик Kafka
-    docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml exec kafka /opt/kafka/bin/kafka-topics.sh \
       --bootstrap-server kafka:9092 \
       --create --topic smart_meter_stream \
       --partitions 3 --replication-factor 1
@@ -81,9 +84,9 @@ Admin → Connections → Create:
     }
 
 ### 7. Выполнить SQL-инициализацию
-    docker compose exec -T clickhouse-single-node clickhouse-client < sql/01_init.sql
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml exec -T clickhouse-single-node clickhouse-client < clickhouse/sql/01_init.sql
 Проверка:
-    docker compose exec clickhouse-single-node clickhouse-client --query "SHOW DATABASES;"
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml exec clickhouse-single-node clickhouse-client --query "SHOW DATABASES;"
 Должны быть: `staging`, `storage`, `data_marts`.
 
 ### 8. Активировать DAG-и в Airflow UI
@@ -98,25 +101,25 @@ Admin → Connections → Create:
     pip install -r requirements.txt
     python3 stream_generator.py
     deactivate
-Генератор отправит 200 000 сообщений (4% битый JSON, 12% аномалии, 84% валидные). Время: 2–5 мин.
+Генератор отправит 200 000 сообщений (~4% битый JSON, ~12% аномалии, ~84% валидные). Время: 2–5 мин.
 
 ### 10. Дождаться обработки пайплайном (1–3 мин)
 Watcher DAG обнаружит сообщения → сенсор из deferred в success → consume микро-батча (50 сообщений) → trigger рабочего DAG → загрузка в clean и errors → проверка баланса через XCom.
 
 ### 11. Проверить результат
-    docker compose exec -T clickhouse-single-node clickhouse-client < sql/02_verify.sql
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml exec -T clickhouse-single-node clickhouse-client < clickhouse/sql/02_verify.sql
 Ожидаемо:
-- Баланс: raw = 200000, clean = 172368, errors = 27632, clean + errors = raw
-- Ошибки: invalid_tariff_band (57%), kafka_json_parse_error (29%), invalid_voltage (14%)
+- Баланс: raw = 200000, clean ≈ 172368, errors ≈ 27632, clean + errors = raw
+- Ошибки: invalid_tariff_band (~57%), kafka_json_parse_error (~29%), invalid_voltage (~14%)
 - Витрина data_marts.smart_meter_hourly_mart содержит агрегаты по (hour, disco, tariff_band)
 
 ## Полная очистка ClickHouse
-    docker compose exec -T clickhouse-single-node clickhouse-client < sql/00_reset.sql
-Удаляет все три базы в правильном порядке (представления, таблицы, базы).
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml exec -T clickhouse-single-node clickhouse-client < clickhouse/sql/00_reset.sql
+Удаляет все три базы в правильном порядке (представления → таблицы → базы).
 
 ## Остановка
-    docker compose down
-    docker compose down -v   # с удалением томов
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml down
+    docker compose -f clickhouse/docker-compose-clickhouse.yaml down -v   # с удалением томов
 
 ## Типовые проблемы
 - Airflow UI не открывается: подождать 2–3 мин, проверить docker compose logs airflow-webserver
@@ -124,3 +127,5 @@ Watcher DAG обнаружит сообщения → сенсор из deferred
 - Баланс не сходится: убедиться, что генератор выдал Sent messages: 200000 и watcher DAG завершил trigger_incremental_etl_dag
 - Ошибка Kafka-аутентификации: в kafka_default Extra должно быть bootstrap.servers: kafka:9092 (не localhost)
 
+## Автор
+Кузина Дарья, 4 курс, направление Программная инженерия. Лабораторная работа N8 по дисциплине Большие данные.
